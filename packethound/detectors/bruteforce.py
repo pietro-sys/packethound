@@ -25,6 +25,7 @@ from scapy.layers.inet import IP, TCP
 from scapy.packet import Raw
 
 from packethound.models import Alert
+from packethound.utils import max_in_window as _max_in_window
 
 NAME = "bruteforce"
 
@@ -50,17 +51,7 @@ class _Evidence:
 
 
 def max_in_window(times, window=WINDOW_SECONDS) -> int:
-    """Maior número de eventos dentro de qualquer janela de `window` segundos.
-
-    Técnica de "janela deslizante" com dois ponteiros: O(n) depois de ordenar.
-    """
-    times = sorted(times)
-    best = start = 0
-    for end in range(len(times)):
-        while times[end] - times[start] > window:
-            start += 1
-        best = max(best, end - start + 1)
-    return best
+    return _max_in_window(times, window)
 
 
 def _server_reply(pkt):

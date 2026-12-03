@@ -22,7 +22,7 @@ Total: 1 alerta(s).
 | `cleartext` | Senhas em texto puro (FTP, HTTP Basic, formulário HTTP) | ✅ pronto |
 | `bruteforce` | Muitas tentativas de login em pouco tempo (FTP, HTTP, SSH...) | ✅ pronto |
 | `arpspoof` | ARP spoofing e ataque homem-no-meio (MITM) | ✅ pronto |
-| `dns` | Consultas DNS suspeitas (tunelamento) | 🔜 em breve |
+| `dns` | Túnel DNS (exfiltração de dados) e DGA (malware) | ✅ pronto |
 
 ## Como funciona o detector de varredura
 
@@ -119,6 +119,42 @@ MAC visto pode ser o do atacante, e os papéis se invertem.
 
 > Filtro equivalente no Wireshark: `arp.duplicate-address-detected || arp.opcode == 2`
 
+## Como funciona o detector de DNS suspeito
+
+Quase toda rede deixa o DNS passar, mesmo as mais fechadas. Por isso atacantes o usam
+como canal escondido. O detector procura dois comportamentos:
+
+**1. Túnel DNS (exfiltração, ex.: iodine, dnscat2).** Os dados roubados vão *dentro* do nome consultado:
+
+```
+mzxw6ytboi3dmnzqgezdgnbvgy3tqojq.0.t.exfil.example
+on2hezlbmrsxe4tfmnzgk3tjmfzxi5dv.1.t.exfil.example
+...
+```
+
+O sinal é **muitos subdomínios diferentes** sob o mesmo domínio, **longos** ou com
+**entropia alta**. A [entropia de Shannon](packethound/utils.py) mede o quão "aleatório"
+é um texto: `google` dá ~1,9 bits por caractere, e dado em base32 passa de 4.
+O alerta também estima **quantos dados vazaram**.
+
+**2. DGA (Domain Generation Algorithm).** Malwares geram centenas de domínios aleatórios
+(`xkqjzpwm.com`, `bqvtrhlz.net`...) até achar o servidor do criminoso. Quase todos
+não existem, então o sinal é **muitas respostas NXDOMAIN** ("não existe") em pouco tempo.
+
+```
+[ALTA] dns: 192.168.56.102 -> exfil.example | possível túnel DNS: 68 subdomínios únicos de *.exfil.example (entropia média 4.3, ~2.0 KB de dados codificados nos nomes)
+[ALTA] dns: 192.168.56.102 -> servidor DNS | possível malware (DGA): 30 domínios inexistentes consultados em 60s
+```
+
+Casos que **não** geram alerta, e há testes para cada um: navegação normal, um erro de
+digitação, um CDN com `img1`, `img2`, `img3`... (muitos nomes, mas simples) e um programa
+mal configurado repetindo o mesmo domínio inexistente.
+
+**Limitação conhecida:** o domínio base é sempre os 2 últimos rótulos, então
+`site.com.br` é agrupado como `com.br`.
+
+> Filtro equivalente no Wireshark: `dns.flags.rcode == 3 || len(dns.qry.name) > 50`
+
 ## Instalação
 
 ```bash
@@ -163,12 +199,14 @@ packethound/
 ├── cli.py            # linha de comando
 ├── models.py         # classe Alert
 ├── traffic.py        # gerador de tráfego falso (Scapy)
+├── utils.py          # janela deslizante e entropia de Shannon
 └── detectors/
     ├── __init__.py   # lista de detectores ativos
     ├── portscan.py   # detector de varredura de portas
     ├── cleartext.py  # detector de senhas em texto puro
     ├── bruteforce.py # detector de força bruta
-    └── arpspoof.py   # detector de ARP spoofing / homem-no-meio
+    ├── arpspoof.py   # detector de ARP spoofing / homem-no-meio
+    └── dns.py        # detector de túnel DNS e DGA
 tests/                # testes com pytest
 samples/              # capturas de exemplo
 ```

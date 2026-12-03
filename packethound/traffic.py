@@ -5,8 +5,10 @@ Nada aqui é enviado para a rede: os pacotes só existem na memória
 """
 
 import base64
+import random
 
-from scapy.layers.inet import IP, TCP
+from scapy.layers.dns import DNS, DNSQR, DNSRR
+from scapy.layers.inet import IP, TCP, UDP
 from scapy.layers.l2 import ARP, Ether
 from scapy.packet import Raw
 
@@ -239,3 +241,74 @@ def arp_nic_change(ip=TARGET, new_mac="08:00:27:cc:cc:cc", start=1_700_000_200.0
     """Uma máquina trocou de placa de rede e se anunciou UMA vez (ARP gratuito)."""
     announce = _arp(2, new_mac, ip, BROADCAST, ip, eth_dst=BROADCAST)
     return _at([announce], start)
+
+
+# --- DNS -------------------------------------------------------------------
+
+DNS_SERVER = GATEWAY
+
+
+def _dns_exchange(client, name, qtype="A", answer="93.184.216.34", nxdomain=False,
+                  when=1_700_000_000.0, qid=1, server=DNS_SERVER):
+    """Uma pergunta DNS e a resposta do servidor."""
+    sport = 30000 + qid % 30000
+    question = DNSQR(qname=name, qtype=qtype)
+    query = (Ether(src=MACS.get(client, "02:00:00:00:00:01"), dst=MACS.get(server, "02:00:00:00:00:02"))
+             / IP(src=client, dst=server) / UDP(sport=sport, dport=53)
+             / DNS(id=qid, rd=1, qd=question))
+    if nxdomain:
+        dns_reply = DNS(id=qid, qr=1, rcode=3, qd=question)
+    elif qtype == "TXT":
+        dns_reply = DNS(id=qid, qr=1, qd=question, an=DNSRR(rrname=name, type="TXT", rdata="ok"))
+    else:
+        dns_reply = DNS(id=qid, qr=1, qd=question, an=DNSRR(rrname=name, type="A", rdata=answer))
+    reply = (Ether(src=MACS.get(server, "02:00:00:00:00:02"), dst=MACS.get(client, "02:00:00:00:00:01"))
+             / IP(src=server, dst=client) / UDP(sport=53, dport=sport) / dns_reply)
+    return _at([query], when) + _at([reply], when + 0.01)
+
+
+def dns_normal(client=CLIENT, start=1_700_000_000.0):
+    """Navegação comum: poucos domínios, repetidos, nomes "legíveis"."""
+    names = ["www.google.com", "github.com", "www.linkedin.com", "pypi.org",
+             "files.pythonhosted.org", "www.wireshark.org", "docs.python.org"]
+    packets = []
+    for i in range(60):
+        packets += _dns_exchange(client, names[i % len(names)], when=start + i * 5, qid=i)
+    # um erro de digitação de vez em quando também é normal
+    packets += _dns_exchange(client, "www.gogle.cmo", nxdomain=True, when=start + 400, qid=999)
+    return packets
+
+
+def dns_cdn(client=CLIENT, count=40, start=1_700_000_000.0):
+    """Um site que carrega imagens de img1, img2, img3... (muitos nomes, mas "comportados")."""
+    return [p for i in range(count)
+            for p in _dns_exchange(client, f"img{i}.cdn.example", when=start + i * 0.1, qid=2000 + i)]
+
+
+def dns_tunnel(client=TARGET, domain="t.exfil.example", data=None, chunk=30,
+               qtype="TXT", start=1_700_000_000.0, interval=0.2):
+    """Imita um túnel DNS: dados codificados em base32 dentro dos subdomínios.
+
+    Ex.: "mzxw6ytboi3dmnzq...".t.exfil.example
+    """
+    if data is None:
+        data = ("usuario;senha;cartao\n" * 60).encode()  # "arquivo roubado" de mentira
+    encoded = base64.b32encode(data).decode().rstrip("=").lower()
+    chunks = [encoded[i:i + chunk] for i in range(0, len(encoded), chunk)]
+    packets = []
+    for seq, piece in enumerate(chunks):
+        name = f"{piece}.{seq}.{domain}"
+        packets += _dns_exchange(client, name, qtype=qtype, when=start + seq * interval, qid=3000 + seq)
+    return packets
+
+
+def dns_dga(client=TARGET, count=30, start=1_700_000_000.0, interval=1.0, seed=7):
+    """Imita malware com DGA: nomes aleatórios, quase todos inexistentes (NXDOMAIN)."""
+    rng = random.Random(seed)
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    packets = []
+    for i in range(count):
+        name = "".join(rng.choice(letters) for _ in range(rng.randint(10, 16)))
+        name += rng.choice([".com", ".net", ".org", ".info"])
+        packets += _dns_exchange(client, name, nxdomain=True, when=start + i * interval, qid=4000 + i)
+    return packets

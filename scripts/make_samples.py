@@ -10,6 +10,10 @@ from scapy.utils import wrpcap
 from packethound.traffic import (
     arp_mitm,
     arp_normal,
+    dns_cdn,
+    dns_dga,
+    dns_normal,
+    dns_tunnel,
     ftp_bruteforce,
     ftp_login,
     http_basic_bruteforce,
@@ -28,7 +32,11 @@ def main():
     OUT.mkdir(exist_ok=True)
     samples = {
         "portscan.pcap": normal_browsing(connections=50) + syn_scan(ports=range(1, 1025)),
-        "normal.pcap": arp_normal() + normal_browsing(connections=200) + http_normal_page(),
+        "normal.pcap": (
+            arp_normal() + dns_normal() + dns_cdn()
+            + normal_browsing(connections=200) + http_normal_page()
+        ),
+        "dns.pcap": dns_normal() + dns_tunnel() + dns_dga(),
         "arpspoof.pcap": arp_normal() + arp_mitm(rounds=15),
         "cleartext.pcap": (
             http_normal_page() + ftp_login() + http_basic_login() + http_form_login()
