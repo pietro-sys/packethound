@@ -7,7 +7,14 @@ from pathlib import Path
 
 from scapy.utils import wrpcap
 
-from packethound.traffic import normal_browsing, syn_scan
+from packethound.traffic import (
+    ftp_login,
+    http_basic_login,
+    http_form_login,
+    http_normal_page,
+    normal_browsing,
+    syn_scan,
+)
 
 OUT = Path(__file__).resolve().parent.parent / "samples"
 
@@ -16,7 +23,10 @@ def main():
     OUT.mkdir(exist_ok=True)
     samples = {
         "portscan.pcap": normal_browsing(connections=50) + syn_scan(ports=range(1, 1025)),
-        "normal.pcap": normal_browsing(connections=200),
+        "normal.pcap": normal_browsing(connections=200) + http_normal_page(),
+        "cleartext.pcap": (
+            http_normal_page() + ftp_login() + http_basic_login() + http_form_login()
+        ),
     }
     for name, packets in samples.items():
         wrpcap(str(OUT / name), packets)

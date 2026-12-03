@@ -19,7 +19,7 @@ Total: 1 alerta(s).
 | Detector | O que procura | Status |
 |---|---|---|
 | `portscan` | Varredura de portas (ex.: `nmap -sS`) | ✅ pronto |
-| `cleartext` | Senhas em texto puro (FTP, Telnet, HTTP) | 🔜 em breve |
+| `cleartext` | Senhas em texto puro (FTP, HTTP Basic, formulário HTTP) | ✅ pronto |
 | `bruteforce` | Muitas tentativas de login seguidas | 🔜 em breve |
 | `arpspoof` | Um IP respondendo com dois MACs diferentes | 🔜 em breve |
 | `dns` | Consultas DNS suspeitas (tunelamento) | 🔜 em breve |
@@ -35,6 +35,30 @@ O detector conta, para cada par *(origem, destino)*, quantas portas
 A gravidade sobe com o número de portas (20+ baixa, 100+ média, 500+ alta).
 
 > Filtro equivalente no Wireshark: `tcp.flags.syn == 1 && tcp.flags.ack == 0`
+
+## Como funciona o detector de senhas em texto puro
+
+Protocolos sem criptografia mandam usuário e senha "abertos" na rede:
+
+| Protocolo | Como a senha aparece |
+|---|---|
+| FTP | comandos `USER msfadmin` e `PASS msfadmin` |
+| HTTP Basic | `Authorization: Basic YWRtaW46...`, que é só base64 (não é criptografia) |
+| Formulário HTTP | corpo do POST: `username=admin&password=...` |
+
+```
+[ALTA] cleartext: 192.168.56.101 -> 192.168.56.102 | FTP: login de 'msfadmin' com senha em texto puro (m*******)
+[ALTA] cleartext: 192.168.56.1 -> 192.168.56.102 | HTTP Basic: login de 'admin' com senha em texto puro (a*******)
+[ALTA] cleartext: 192.168.56.1 -> 192.168.56.102 | HTTP form: login de 'admin' com senha em texto puro (p*******)
+```
+
+**As senhas são mascaradas no alerta.** Um detector de segurança não deve
+virar um vazador de senhas, e há um teste garantindo isso.
+
+**Limitação conhecida:** cada pacote é analisado sozinho, sem remontar o fluxo TCP.
+Um login dividido em vários pacotes pode passar despercebido.
+
+> Filtro equivalente no Wireshark: `ftp.request.command == "PASS" || http.authorization || http.request.method == "POST"`
 
 ## Instalação
 
@@ -82,7 +106,8 @@ packethound/
 ├── traffic.py        # gerador de tráfego falso (Scapy)
 └── detectors/
     ├── __init__.py   # lista de detectores ativos
-    └── portscan.py   # detector de varredura de portas
+    ├── portscan.py   # detector de varredura de portas
+    └── cleartext.py  # detector de senhas em texto puro
 tests/                # testes com pytest
 samples/              # capturas de exemplo
 ```
