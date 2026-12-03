@@ -39,7 +39,7 @@ A gravidade sobe com o número de portas (20+ baixa, 100+ média, 500+ alta).
 ## Instalação
 
 ```bash
-git clone https://github.com/<seu-usuario>/packethound.git
+git clone https://github.com/pietro-sys/packethound.git
 cd packethound
 python -m venv .venv
 # Windows: .venv\Scripts\activate   |   Linux/macOS: source .venv/bin/activate
