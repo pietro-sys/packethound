@@ -7,7 +7,7 @@ Nada aqui é enviado para a rede: os pacotes só existem na memória
 import base64
 
 from scapy.layers.inet import IP, TCP
-from scapy.layers.l2 import Ether
+from scapy.layers.l2 import ARP, Ether
 from scapy.packet import Raw
 
 ATTACKER = "192.168.56.101"  # Kali
@@ -193,3 +193,49 @@ def http_basic_bruteforce(client=ATTACKER, server=TARGET, attempts=20,
         ])
         packets += _at(attempt, start + i * interval)
     return packets
+
+
+# --- ARP -------------------------------------------------------------------
+
+GATEWAY = CLIENT  # no laboratório host-only, o .1 é o "roteador"
+BROADCAST = "ff:ff:ff:ff:ff:ff"
+
+
+def _arp(op, sender_mac, sender_ip, target_mac, target_ip, eth_dst=None):
+    eth = Ether(src=sender_mac, dst=eth_dst or target_mac)
+    return eth / ARP(op=op, hwsrc=sender_mac, psrc=sender_ip, hwdst=target_mac, pdst=target_ip)
+
+
+def arp_normal(hosts=(GATEWAY, TARGET, ATTACKER), start=1_700_000_000.0):
+    """ARP normal: cada máquina pergunta pelas outras e o dono certo responde."""
+    packets = []
+    t = start
+    for asker in hosts:
+        for asked in hosts:
+            if asker == asked:
+                continue
+            request = _arp(1, MACS[asker], asker, "00:00:00:00:00:00", asked, eth_dst=BROADCAST)
+            reply = _arp(2, MACS[asked], asked, MACS[asker], asker)
+            packets += _at([request], t) + _at([reply], t + 0.001)
+            t += 1
+    return packets
+
+
+def arp_mitm(attacker=ATTACKER, victim=TARGET, gateway=GATEWAY, rounds=10,
+             start=1_700_000_100.0, interval=2.0):
+    """Imita o `arpspoof`: a cada 2 s, sem ninguém perguntar, o atacante diz
+    à vítima "eu sou o roteador" e ao roteador "eu sou a vítima"."""
+    mac = MACS[attacker]
+    packets = []
+    for i in range(rounds):
+        t = start + i * interval
+        to_victim = _arp(2, mac, gateway, MACS[victim], victim)
+        to_gateway = _arp(2, mac, victim, MACS[gateway], gateway)
+        packets += _at([to_victim, to_gateway], t)
+    return packets
+
+
+def arp_nic_change(ip=TARGET, new_mac="08:00:27:cc:cc:cc", start=1_700_000_200.0):
+    """Uma máquina trocou de placa de rede e se anunciou UMA vez (ARP gratuito)."""
+    announce = _arp(2, new_mac, ip, BROADCAST, ip, eth_dst=BROADCAST)
+    return _at([announce], start)

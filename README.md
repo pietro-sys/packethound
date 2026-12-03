@@ -21,7 +21,7 @@ Total: 1 alerta(s).
 | `portscan` | Varredura de portas (ex.: `nmap -sS`) | ✅ pronto |
 | `cleartext` | Senhas em texto puro (FTP, HTTP Basic, formulário HTTP) | ✅ pronto |
 | `bruteforce` | Muitas tentativas de login em pouco tempo (FTP, HTTP, SSH...) | ✅ pronto |
-| `arpspoof` | Um IP respondendo com dois MACs diferentes | 🔜 em breve |
+| `arpspoof` | ARP spoofing e ataque homem-no-meio (MITM) | ✅ pronto |
 | `dns` | Consultas DNS suspeitas (tunelamento) | 🔜 em breve |
 
 ## Como funciona o detector de varredura
@@ -92,6 +92,33 @@ Se depois das falhas vier um login aceito, **o ataque deu certo** e a gravidade 
 
 > Filtro equivalente no Wireshark: `ftp.response.code == 530 || http.response.code == 401`
 
+## Como funciona o detector de ARP spoofing
+
+O ARP liga endereços IP a endereços MAC ("192.168.56.1 está no MAC 0a:00:...").
+Ele **não tem autenticação**: qualquer máquina pode responder, mesmo sem ninguém
+ter perguntado. No ataque **homem-no-meio**, o atacante diz à vítima "o roteador sou eu"
+e diz ao roteador "a vítima sou eu". A partir daí, todo o tráfego passa por ele.
+
+O detector guarda o primeiro MAC visto para cada IP e procura:
+
+| Situação | Gravidade |
+|---|---|
+| Um MAC se passando por **2 ou mais IPs** (homem-no-meio) | alta |
+| Um MAC se passando por um IP **repetidamente** | média |
+| Um IP que mudou de MAC **uma vez** (troca de placa de rede, DHCP) | baixa |
+
+```
+[ALTA] arpspoof: 08:00:27:aa:aa:aa -> 192.168.56.1 | MAC 08:00:27:aa:aa:aa se passa por 192.168.56.1 e também por 192.168.56.102: homem-no-meio | MAC original: 0a:00:27:00:00:01 | impostor é o 192.168.56.101
+```
+
+O alerta também conta as **respostas que ninguém pediu** (é assim que `arpspoof` e
+`ettercap` agem), mostra **para quem o atacante mentiu** e revela o **IP verdadeiro do impostor**.
+
+**Limitação conhecida:** se a captura já começar com a rede envenenada, o primeiro
+MAC visto pode ser o do atacante, e os papéis se invertem.
+
+> Filtro equivalente no Wireshark: `arp.duplicate-address-detected || arp.opcode == 2`
+
 ## Instalação
 
 ```bash
@@ -140,7 +167,8 @@ packethound/
     ├── __init__.py   # lista de detectores ativos
     ├── portscan.py   # detector de varredura de portas
     ├── cleartext.py  # detector de senhas em texto puro
-    └── bruteforce.py # detector de força bruta
+    ├── bruteforce.py # detector de força bruta
+    └── arpspoof.py   # detector de ARP spoofing / homem-no-meio
 tests/                # testes com pytest
 samples/              # capturas de exemplo
 ```
