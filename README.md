@@ -1,9 +1,11 @@
 # 🐕 PacketHound
 
-**Detector de ataques de rede em arquivos `.pcap`, escrito em Python com Scapy.**
+🇺🇸 English | [🇧🇷 Português](README.pt-BR.md)
 
-Você entrega uma captura de tráfego (do Wireshark, tcpdump...) e o PacketHound
-aponta o que parece ataque, como um analista de SOC faria.
+**A network attack detector for `.pcap` files, written in Python with Scapy.**
+
+Give it a traffic capture (from Wireshark, tcpdump...) and PacketHound points out
+what looks like an attack, the way a SOC analyst would.
 
 ```
 $ packethound samples/portscan.pcap
@@ -14,37 +16,40 @@ PacketHound 0.1.0 - 2202 pacotes lidos de samples/portscan.pcap
 Total: 1 alerta(s).
 ```
 
-## Detectores
+> **Note:** the tool's output is in Portuguese for now. Severities: `ALTA` = high,
+> `MEDIA` = medium, `BAIXA` = low.
 
-| Detector | O que procura | Status |
+## Detectors
+
+| Detector | What it looks for | Status |
 |---|---|---|
-| `portscan` | Varredura de portas (ex.: `nmap -sS`) | ✅ pronto |
-| `cleartext` | Senhas em texto puro (FTP, HTTP Basic, formulário HTTP) | ✅ pronto |
-| `bruteforce` | Muitas tentativas de login em pouco tempo (FTP, HTTP, SSH...) | ✅ pronto |
-| `arpspoof` | ARP spoofing e ataque homem-no-meio (MITM) | ✅ pronto |
-| `dns` | Túnel DNS (exfiltração de dados) e DGA (malware) | ✅ pronto |
+| `portscan` | Port scans (e.g. `nmap -sS`) | ✅ done |
+| `cleartext` | Cleartext passwords (FTP, HTTP Basic, HTTP forms) | ✅ done |
+| `bruteforce` | Many login attempts in a short time (FTP, HTTP, SSH...) | ✅ done |
+| `arpspoof` | ARP spoofing and man-in-the-middle (MITM) attacks | ✅ done |
+| `dns` | DNS tunneling (data exfiltration) and DGA (malware) | ✅ done |
 
-## Como funciona o detector de varredura
+## How the port scan detector works
 
-Numa varredura SYN, o atacante manda um pacote com só a flag **SYN**
-("quero abrir conexão") para **muitas portas diferentes** do mesmo alvo.
-Um usuário normal abre conexões para poucas portas (80, 443...).
+In a SYN scan, the attacker sends a packet with only the **SYN** flag set
+("I want to open a connection") to **many different ports** on the same target.
+A normal user opens connections to just a few ports (80, 443...).
 
-O detector conta, para cada par *(origem, destino)*, quantas portas
-**diferentes** receberam SYN sem ACK. Passou de 20 → alerta.
-A gravidade sobe com o número de portas (20+ baixa, 100+ média, 500+ alta).
+For each *(source, destination)* pair, the detector counts how many
+**different** ports received a SYN without ACK. More than 20 → alert.
+Severity goes up with the number of ports (20+ low, 100+ medium, 500+ high).
 
-> Filtro equivalente no Wireshark: `tcp.flags.syn == 1 && tcp.flags.ack == 0`
+> Equivalent Wireshark filter: `tcp.flags.syn == 1 && tcp.flags.ack == 0`
 
-## Como funciona o detector de senhas em texto puro
+## How the cleartext password detector works
 
-Protocolos sem criptografia mandam usuário e senha "abertos" na rede:
+Unencrypted protocols send usernames and passwords "in the open" over the network:
 
-| Protocolo | Como a senha aparece |
+| Protocol | How the password shows up |
 |---|---|
-| FTP | comandos `USER msfadmin` e `PASS msfadmin` |
-| HTTP Basic | `Authorization: Basic YWRtaW46...`, que é só base64 (não é criptografia) |
-| Formulário HTTP | corpo do POST: `username=admin&password=...` |
+| FTP | `USER msfadmin` and `PASS msfadmin` commands |
+| HTTP Basic | `Authorization: Basic YWRtaW46...`, which is just base64 (not encryption) |
+| HTTP form | POST body: `username=admin&password=...` |
 
 ```
 [ALTA] cleartext: 192.168.56.101 -> 192.168.56.102 | FTP: login de 'msfadmin' com senha em texto puro (m*******)
@@ -52,29 +57,29 @@ Protocolos sem criptografia mandam usuário e senha "abertos" na rede:
 [ALTA] cleartext: 192.168.56.1 -> 192.168.56.102 | HTTP form: login de 'admin' com senha em texto puro (p*******)
 ```
 
-**As senhas são mascaradas no alerta.** Um detector de segurança não deve
-virar um vazador de senhas, e há um teste garantindo isso.
+**Passwords are masked in alerts.** A security tool shouldn't become a password
+leaker, and there's a test to make sure of it.
 
-**Limitação conhecida:** cada pacote é analisado sozinho, sem remontar o fluxo TCP.
-Um login dividido em vários pacotes pode passar despercebido.
+The detector only reports passwords that **the server accepted** (FTP `230`, HTTP other than `401`).
+In a brute-force attack with 1,000 wrong passwords, you get 1 alert with the password that worked,
+not 1,000 alerts of noise.
 
-> Filtro equivalente no Wireshark: `ftp.request.command == "PASS" || http.authorization || http.request.method == "POST"`
+**Known limitation:** each packet is analyzed on its own, without reassembling the TCP stream.
+A login split across several packets may go unnoticed.
 
-O detector só alerta senhas que **o servidor aceitou** (FTP `230`, HTTP diferente de `401`).
-Numa força bruta com 1000 senhas erradas, você recebe 1 alerta com a senha que funcionou,
-e não 1000 alertas de ruído.
+> Equivalent Wireshark filter: `ftp.request.command == "PASS" || http.authorization || http.request.method == "POST"`
 
-## Como funciona o detector de força bruta
+## How the brute-force detector works
 
-Ferramentas como o Hydra testam milhares de senhas seguidas. Isso deixa dois rastros na rede:
+Tools like Hydra try thousands of passwords in a row. That leaves two traces on the network:
 
-1. **Respostas de falha do servidor**, quando o protocolo é legível:
+1. **Failure replies from the server**, when the protocol is readable:
    FTP `530 Login incorrect`, HTTP `401 Unauthorized`
-2. **Muitas conexões novas para uma porta de login**. Isso funciona até com
-   protocolos **criptografados** como o SSH, onde não dá para ler nada.
+2. **Many new connections to a login port**. This works even with
+   **encrypted** protocols like SSH, where nothing can be read.
 
-Tudo é contado numa **janela deslizante de 60 segundos**: errar a senha 5 vezes
-numa semana é normal, mas errar 5 vezes em um minuto não é.
+Everything is counted in a **60-second sliding window**: getting your password wrong
+5 times in a week is normal, but 5 times in one minute is not.
 
 ```
 [ALTA] bruteforce: 192.168.56.101 -> 192.168.56.102 | FTP: 6 logins falharam em 60s e depois o login DEU CERTO
@@ -82,49 +87,49 @@ numa semana é normal, mas errar 5 vezes em um minuto não é.
 [MEDIA] bruteforce: 192.168.56.101 -> 192.168.56.102 | SSH: 40 conexões em 60s
 ```
 
-Se depois das falhas vier um login aceito, **o ataque deu certo** e a gravidade sobe para alta.
+If an accepted login comes after the failures, **the attack succeeded** and severity goes up to high.
 
-| Limite | Valor padrão |
+| Threshold | Default value |
 |---|---|
-| Janela de tempo | 60 s |
-| Falhas de login na janela | 5 |
-| Conexões novas na janela (portas de login) | 15 |
+| Time window | 60 s |
+| Failed logins in the window | 5 |
+| New connections in the window (login ports) | 15 |
 
-> Filtro equivalente no Wireshark: `ftp.response.code == 530 || http.response.code == 401`
+> Equivalent Wireshark filter: `ftp.response.code == 530 || http.response.code == 401`
 
-## Como funciona o detector de ARP spoofing
+## How the ARP spoofing detector works
 
-O ARP liga endereços IP a endereços MAC ("192.168.56.1 está no MAC 0a:00:...").
-Ele **não tem autenticação**: qualquer máquina pode responder, mesmo sem ninguém
-ter perguntado. No ataque **homem-no-meio**, o atacante diz à vítima "o roteador sou eu"
-e diz ao roteador "a vítima sou eu". A partir daí, todo o tráfego passa por ele.
+ARP maps IP addresses to MAC addresses ("192.168.56.1 is at MAC 0a:00:...").
+It has **no authentication**: any machine can answer, even when nobody asked.
+In a **man-in-the-middle** attack, the attacker tells the victim "I'm the router"
+and tells the router "I'm the victim". From then on, all their traffic goes through the attacker.
 
-O detector guarda o primeiro MAC visto para cada IP e procura:
+The detector remembers the first MAC seen for each IP and looks for:
 
-| Situação | Gravidade |
+| Situation | Severity |
 |---|---|
-| Um MAC se passando por **2 ou mais IPs** (homem-no-meio) | alta |
-| Um MAC se passando por um IP **repetidamente** | média |
-| Um IP que mudou de MAC **uma vez** (troca de placa de rede, DHCP) | baixa |
+| One MAC impersonating **2 or more IPs** (man-in-the-middle) | high |
+| One MAC impersonating an IP **repeatedly** | medium |
+| An IP that changed MAC **once** (new network card, DHCP) | low |
 
 ```
 [ALTA] arpspoof: 08:00:27:aa:aa:aa -> 192.168.56.1 | MAC 08:00:27:aa:aa:aa se passa por 192.168.56.1 e também por 192.168.56.102: homem-no-meio | MAC original: 0a:00:27:00:00:01 | impostor é o 192.168.56.101
 ```
 
-O alerta também conta as **respostas que ninguém pediu** (é assim que `arpspoof` e
-`ettercap` agem), mostra **para quem o atacante mentiu** e revela o **IP verdadeiro do impostor**.
+The alert also counts **replies nobody asked for** (that's how `arpspoof` and
+`ettercap` work), shows **who the attacker lied to** and reveals the **impostor's real IP**.
 
-**Limitação conhecida:** se a captura já começar com a rede envenenada, o primeiro
-MAC visto pode ser o do atacante, e os papéis se invertem.
+**Known limitation:** if the capture starts with the network already poisoned, the first
+MAC seen may be the attacker's, and the roles get swapped.
 
-> Filtro equivalente no Wireshark: `arp.duplicate-address-detected || arp.opcode == 2`
+> Equivalent Wireshark filter: `arp.duplicate-address-detected || arp.opcode == 2`
 
-## Como funciona o detector de DNS suspeito
+## How the suspicious DNS detector works
 
-Quase toda rede deixa o DNS passar, mesmo as mais fechadas. Por isso atacantes o usam
-como canal escondido. O detector procura dois comportamentos:
+Almost every network lets DNS through, even the most locked-down ones. That's why attackers
+use it as a hidden channel. The detector looks for two behaviors:
 
-**1. Túnel DNS (exfiltração, ex.: iodine, dnscat2).** Os dados roubados vão *dentro* do nome consultado:
+**1. DNS tunneling (exfiltration, e.g. iodine, dnscat2).** Stolen data goes *inside* the queried name:
 
 ```
 mzxw6ytboi3dmnzqgezdgnbvgy3tqojq.0.t.exfil.example
@@ -132,30 +137,30 @@ on2hezlbmrsxe4tfmnzgk3tjmfzxi5dv.1.t.exfil.example
 ...
 ```
 
-O sinal é **muitos subdomínios diferentes** sob o mesmo domínio, **longos** ou com
-**entropia alta**. A [entropia de Shannon](packethound/utils.py) mede o quão "aleatório"
-é um texto: `google` dá ~1,9 bits por caractere, e dado em base32 passa de 4.
-O alerta também estima **quantos dados vazaram**.
+The signal is **many different subdomains** under the same domain that are **long** or have
+**high entropy**. [Shannon entropy](packethound/utils.py) measures how "random" a piece of
+text is: `google` scores ~1.9 bits per character, while base32 data goes above 4.
+The alert also estimates **how much data was leaked**.
 
-**2. DGA (Domain Generation Algorithm).** Malwares geram centenas de domínios aleatórios
-(`xkqjzpwm.com`, `bqvtrhlz.net`...) até achar o servidor do criminoso. Quase todos
-não existem, então o sinal é **muitas respostas NXDOMAIN** ("não existe") em pouco tempo.
+**2. DGA (Domain Generation Algorithm).** Malware generates hundreds of random domains
+(`xkqjzpwm.com`, `bqvtrhlz.net`...) until it finds the criminal's server. Almost none of them
+exist, so the signal is **many NXDOMAIN replies** ("does not exist") in a short time.
 
 ```
 [ALTA] dns: 192.168.56.102 -> exfil.example | possível túnel DNS: 68 subdomínios únicos de *.exfil.example (entropia média 4.3, ~2.0 KB de dados codificados nos nomes)
 [ALTA] dns: 192.168.56.102 -> servidor DNS | possível malware (DGA): 30 domínios inexistentes consultados em 60s
 ```
 
-Casos que **não** geram alerta, e há testes para cada um: navegação normal, um erro de
-digitação, um CDN com `img1`, `img2`, `img3`... (muitos nomes, mas simples) e um programa
-mal configurado repetindo o mesmo domínio inexistente.
+Cases that do **not** raise an alert, each with its own test: normal browsing, a typo,
+a CDN with `img1`, `img2`, `img3`... (many names, but simple ones) and a misconfigured
+program repeating the same nonexistent domain.
 
-**Limitação conhecida:** o domínio base é sempre os 2 últimos rótulos, então
-`site.com.br` é agrupado como `com.br`.
+**Known limitation:** the base domain is always the last 2 labels, so
+`site.com.br` is grouped as `com.br`.
 
-> Filtro equivalente no Wireshark: `dns.flags.rcode == 3 || len(dns.qry.name) > 50`
+> Equivalent Wireshark filter: `dns.flags.rcode == 3 || len(dns.qry.name) > 50`
 
-## Instalação
+## Installation
 
 ```bash
 git clone https://github.com/pietro-sys/packethound.git
@@ -165,58 +170,58 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-## Uso
+## Usage
 
 ```bash
-packethound captura.pcap
+packethound capture.pcap
 ```
 
-Código de saída: `0` = nada encontrado, `1` = alertas encontrados, `2` = erro ao ler o arquivo.
-Isso permite usar a ferramenta em scripts e pipelines.
+Exit codes: `0` = nothing found, `1` = alerts found, `2` = error reading the file.
+This makes it easy to use the tool in scripts and pipelines.
 
-## Tráfego de teste sem precisar de laboratório
+## Test traffic without a lab
 
-O módulo [`packethound/traffic.py`](packethound/traffic.py) **gera tráfego falso**
-com o Scapy (nada é enviado para a rede). É assim que os testes funcionam,
-e também como os arquivos em `samples/` foram criados:
+The [`packethound/traffic.py`](packethound/traffic.py) module **generates fake traffic**
+with Scapy (nothing is sent to the network). That's how the tests work,
+and also how the files in `samples/` were created:
 
 ```bash
 python scripts/make_samples.py
 ```
 
-Os `.pcap` gerados abrem normalmente no Wireshark.
+The generated `.pcap` files open normally in Wireshark.
 
-## Testes
+## Tests
 
 ```bash
 pytest
 ```
 
-## Estrutura
+## Project structure
 
 ```
 packethound/
-├── cli.py            # linha de comando
-├── models.py         # classe Alert
-├── traffic.py        # gerador de tráfego falso (Scapy)
-├── utils.py          # janela deslizante e entropia de Shannon
+├── cli.py            # command line
+├── models.py         # Alert class
+├── traffic.py        # fake traffic generator (Scapy)
+├── utils.py          # sliding window and Shannon entropy
 └── detectors/
-    ├── __init__.py   # lista de detectores ativos
-    ├── portscan.py   # detector de varredura de portas
-    ├── cleartext.py  # detector de senhas em texto puro
-    ├── bruteforce.py # detector de força bruta
-    ├── arpspoof.py   # detector de ARP spoofing / homem-no-meio
-    └── dns.py        # detector de túnel DNS e DGA
-tests/                # testes com pytest
-samples/              # capturas de exemplo
+    ├── __init__.py   # list of active detectors
+    ├── portscan.py   # port scan detector
+    ├── cleartext.py  # cleartext password detector
+    ├── bruteforce.py # brute-force detector
+    ├── arpspoof.py   # ARP spoofing / man-in-the-middle detector
+    └── dns.py        # DNS tunneling and DGA detector
+tests/                # pytest tests
+samples/              # sample captures
 ```
 
-## Aviso
+## Disclaimer
 
-Projeto educacional. As capturas de exemplo são sintéticas, e os testes reais
-foram feitos em laboratório isolado (Kali + Metasploitable 2 em rede host-only).
-Analise apenas tráfego de redes que você tem autorização para monitorar.
+Educational project. The sample captures are synthetic, and the hands-on tests
+were done in an isolated lab (Kali + Metasploitable 2 on a host-only network).
+Only analyze traffic from networks you are authorized to monitor.
 
-## Licença
+## License
 
 [MIT](LICENSE)
