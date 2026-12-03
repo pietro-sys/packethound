@@ -20,7 +20,7 @@ Total: 1 alerta(s).
 |---|---|---|
 | `portscan` | Varredura de portas (ex.: `nmap -sS`) | ✅ pronto |
 | `cleartext` | Senhas em texto puro (FTP, HTTP Basic, formulário HTTP) | ✅ pronto |
-| `bruteforce` | Muitas tentativas de login seguidas | 🔜 em breve |
+| `bruteforce` | Muitas tentativas de login em pouco tempo (FTP, HTTP, SSH...) | ✅ pronto |
 | `arpspoof` | Um IP respondendo com dois MACs diferentes | 🔜 em breve |
 | `dns` | Consultas DNS suspeitas (tunelamento) | 🔜 em breve |
 
@@ -59,6 +59,38 @@ virar um vazador de senhas, e há um teste garantindo isso.
 Um login dividido em vários pacotes pode passar despercebido.
 
 > Filtro equivalente no Wireshark: `ftp.request.command == "PASS" || http.authorization || http.request.method == "POST"`
+
+O detector só alerta senhas que **o servidor aceitou** (FTP `230`, HTTP diferente de `401`).
+Numa força bruta com 1000 senhas erradas, você recebe 1 alerta com a senha que funcionou,
+e não 1000 alertas de ruído.
+
+## Como funciona o detector de força bruta
+
+Ferramentas como o Hydra testam milhares de senhas seguidas. Isso deixa dois rastros na rede:
+
+1. **Respostas de falha do servidor**, quando o protocolo é legível:
+   FTP `530 Login incorrect`, HTTP `401 Unauthorized`
+2. **Muitas conexões novas para uma porta de login**. Isso funciona até com
+   protocolos **criptografados** como o SSH, onde não dá para ler nada.
+
+Tudo é contado numa **janela deslizante de 60 segundos**: errar a senha 5 vezes
+numa semana é normal, mas errar 5 vezes em um minuto não é.
+
+```
+[ALTA] bruteforce: 192.168.56.101 -> 192.168.56.102 | FTP: 6 logins falharam em 60s e depois o login DEU CERTO
+[MEDIA] bruteforce: 192.168.56.101 -> 192.168.56.102 | HTTP: 20 logins falharam em 60s
+[MEDIA] bruteforce: 192.168.56.101 -> 192.168.56.102 | SSH: 40 conexões em 60s
+```
+
+Se depois das falhas vier um login aceito, **o ataque deu certo** e a gravidade sobe para alta.
+
+| Limite | Valor padrão |
+|---|---|
+| Janela de tempo | 60 s |
+| Falhas de login na janela | 5 |
+| Conexões novas na janela (portas de login) | 15 |
+
+> Filtro equivalente no Wireshark: `ftp.response.code == 530 || http.response.code == 401`
 
 ## Instalação
 
@@ -107,7 +139,8 @@ packethound/
 └── detectors/
     ├── __init__.py   # lista de detectores ativos
     ├── portscan.py   # detector de varredura de portas
-    └── cleartext.py  # detector de senhas em texto puro
+    ├── cleartext.py  # detector de senhas em texto puro
+    └── bruteforce.py # detector de força bruta
 tests/                # testes com pytest
 samples/              # capturas de exemplo
 ```

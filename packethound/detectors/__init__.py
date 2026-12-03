@@ -7,6 +7,6 @@ Cada detector é um módulo com:
 Para adicionar um detector novo, crie o arquivo e coloque-o em ALL.
 """
 
-from packethound.detectors import cleartext, portscan
+from packethound.detectors import bruteforce, cleartext, portscan
 
-ALL = [portscan, cleartext]
+ALL = [portscan, cleartext, bruteforce]

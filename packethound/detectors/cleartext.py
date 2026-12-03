@@ -4,8 +4,10 @@ Protocolos antigos mandam usuário e senha "abertos" na rede. Qualquer
 um que capture o tráfego (como nós, com o Wireshark) consegue ler.
 
 O que este detector procura:
-    FTP         -> comandos "USER fulano" e "PASS segredo" (porta 21)
-    HTTP Basic  -> cabeçalho "Authorization: Basic <base64 de usuario:senha>"
+    FTP         -> comandos "USER fulano" e "PASS segredo" (porta 21),
+                   só quando o servidor aceita a senha (resposta 230)
+    HTTP Basic  -> cabeçalho "Authorization: Basic <base64 de usuario:senha>",
+                   menos quando o servidor recusa (resposta 401)
     HTTP form   -> POST com campos tipo "password=", "senha=", "pwd="
 
 As senhas NUNCA aparecem inteiras no alerta: são mascaradas (ex.: "s*****").
@@ -103,7 +105,9 @@ def _http_form(text: str):
 def detect(packets) -> list[Alert]:
     alerts = []
     seen = set()  # evita repetir o mesmo login (retransmissões)
-    ftp_users = {}  # (cliente, servidor, porta_cliente) -> usuário do último USER
+    ftp_users = {}    # (cliente, servidor, porta_cliente) -> usuário do último USER
+    ftp_pending = {}  # mesmo fluxo -> (usuário, senha) esperando a resposta do servidor
+    http_pending = {}  # (cliente, servidor, porta_cliente, porta_servidor) -> (usuário, senha)
 
     def add(protocol, src, dst, user, password, port):
         key = (protocol, src, dst, user, password)
@@ -126,17 +130,44 @@ def detect(packets) -> list[Alert]:
             flow = (src, dst, tcp.sport)
             if command == "USER":
                 ftp_users[flow] = arg
-            else:  # PASS
-                add("FTP", src, dst, ftp_users.get(flow, "?"), arg, FTP_PORT)
+            else:  # PASS: espera o servidor dizer se a senha estava certa
+                ftp_pending[flow] = (ftp_users.get(flow, "?"), arg)
+            continue
+
+        if tcp.sport == FTP_PORT:
+            # Resposta do servidor. Só alertamos senhas ACEITAS (230): numa força
+            # bruta, as centenas de senhas erradas (530) viram ruído, e quem
+            # cuida delas é o detector bruteforce.
+            flow = (dst, src, tcp.dport)
+            if flow in ftp_pending and payload[:3] in (b"230", b"530"):
+                user, password = ftp_pending.pop(flow)
+                if payload.startswith(b"230"):
+                    add("FTP", dst, src, user, password, FTP_PORT)
             continue
 
         text = payload.decode("latin-1")
+
+        if text.startswith("HTTP/1."):
+            # Resposta HTTP: 401 = senha recusada, qualquer outra = aceita
+            flow = (dst, src, tcp.dport, tcp.sport)
+            if flow in http_pending:
+                user, password = http_pending.pop(flow)
+                if text.split(" ", 2)[1:2] != ["401"]:
+                    add("HTTP Basic", dst, src, user, password, tcp.sport)
+            continue
+
         found = _http_basic(text)
         if found:
-            add("HTTP Basic", src, dst, *found, tcp.dport)
+            http_pending[(src, dst, tcp.sport, tcp.dport)] = found
             continue
         found = _http_form(text)
         if found:
             add("HTTP form", src, dst, *found, tcp.dport)
+
+    # Login sem resposta na captura (ex.: captura cortada): na dúvida, alerta.
+    for (client, server, _), (user, password) in ftp_pending.items():
+        add("FTP", client, server, user, password, FTP_PORT)
+    for (client, server, _, port), (user, password) in http_pending.items():
+        add("HTTP Basic", client, server, user, password, port)
 
     return alerts

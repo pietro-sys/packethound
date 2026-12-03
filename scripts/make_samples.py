@@ -8,7 +8,10 @@ from pathlib import Path
 from scapy.utils import wrpcap
 
 from packethound.traffic import (
+    ftp_bruteforce,
     ftp_login,
+    http_basic_bruteforce,
+    ssh_bruteforce,
     http_basic_login,
     http_form_login,
     http_normal_page,
@@ -26,6 +29,14 @@ def main():
         "normal.pcap": normal_browsing(connections=200) + http_normal_page(),
         "cleartext.pcap": (
             http_normal_page() + ftp_login() + http_basic_login() + http_form_login()
+        ),
+        "bruteforce.pcap": (
+            ssh_bruteforce(attempts=40)
+            + http_basic_bruteforce(attempts=20)
+            + ftp_bruteforce(
+                passwords=["123456", "admin", "root", "toor", "password", "qwerty", "msfadmin"],
+                correct="msfadmin",
+            )
         ),
     }
     for name, packets in samples.items():

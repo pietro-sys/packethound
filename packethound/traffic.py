@@ -121,3 +121,75 @@ def normal_browsing(src=CLIENT, dst=TARGET, ports=(80, 443), connections=30):
             _pkt(src, dst, sport=sport, dport=port, flags="A"),
         ]
     return packets
+
+
+# --- Força bruta (com horários controlados) --------------------------------
+
+def _at(packets, when):
+    """Define o horário (timestamp) de todos os pacotes."""
+    for p in packets:
+        p.time = when
+    return packets
+
+
+def _handshake(client, server, sport, dport):
+    return [
+        _pkt(client, server, sport=sport, dport=dport, flags="S"),
+        _pkt(server, client, sport=dport, dport=sport, flags="SA"),
+        _pkt(client, server, sport=sport, dport=dport, flags="A"),
+    ]
+
+
+def ftp_bruteforce(client=ATTACKER, server=TARGET, user="msfadmin",
+                   passwords=None, correct=None, start=1_700_000_000.0, interval=0.5):
+    """Imita o Hydra no FTP: uma conexão nova por senha testada.
+
+    `correct`: se uma das senhas for a certa, o servidor responde 230 nela.
+    `interval`: segundos entre uma tentativa e outra.
+    """
+    if passwords is None:
+        passwords = [f"senha{i}" for i in range(30)]
+    packets = []
+    for i, password in enumerate(passwords):
+        sport = 46000 + i
+        ok = password == correct
+        attempt = _handshake(client, server, sport, 21) + _conversation(client, server, sport, 21, [
+            (False, b"220 (vsFTPd 2.3.4)\r\n"),
+            (True, f"USER {user}\r\n".encode()),
+            (False, b"331 Please specify the password.\r\n"),
+            (True, f"PASS {password}\r\n".encode()),
+            (False, b"230 Login successful.\r\n" if ok else b"530 Login incorrect.\r\n"),
+        ])
+        packets += _at(attempt, start + i * interval)
+        if ok:
+            break  # o Hydra para quando acha a senha
+    return packets
+
+
+def ssh_bruteforce(client=ATTACKER, server=TARGET, attempts=40,
+                   start=1_700_000_000.0, interval=1.0):
+    """SSH é criptografado: só dá para ver MUITAS conexões para a porta 22."""
+    packets = []
+    for i in range(attempts):
+        sport = 47000 + i
+        attempt = _handshake(client, server, sport, 22) + _conversation(client, server, sport, 22, [
+            (False, b"SSH-2.0-OpenSSH_4.7p1 Debian-8ubuntu1\r\n"),
+            (True, b"SSH-2.0-libssh_0.10\r\n"),
+            (True, bytes(range(64))),  # "lixo" criptografado
+        ])
+        packets += _at(attempt, start + i * interval)
+    return packets
+
+
+def http_basic_bruteforce(client=ATTACKER, server=TARGET, attempts=20,
+                          start=1_700_000_000.0, interval=0.2):
+    """Várias tentativas de HTTP Basic, todas respondidas com 401."""
+    packets = []
+    for i in range(attempts):
+        token = base64.b64encode(f"admin:tentativa{i}".encode()).decode()
+        attempt = _conversation(client, server, 48000 + i, 80, [
+            (True, f"GET /admin/ HTTP/1.1\r\nHost: {server}\r\nAuthorization: Basic {token}\r\n\r\n".encode()),
+            (False, b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic\r\n\r\n"),
+        ])
+        packets += _at(attempt, start + i * interval)
+    return packets
